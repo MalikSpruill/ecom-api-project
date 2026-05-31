@@ -10,4 +10,4 @@ sql:
         out: "./internal/adapters/postgresql/sqlc"
         sql_package: "pgx/v5"
         emit_json_tags: true
-        emit_interfaces: true # generate Querier interface
+        emit_interface: true # generate Querier interface

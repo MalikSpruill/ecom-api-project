@@ -7,6 +7,8 @@ import (
 
 	"github.com/go-chi/chi/middleware"
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
+	repo "github.com/malikspruill/ecom/internal/adapters/postgresql/sqlc"
 	"github.com/malikspruill/ecom/internal/products"
 )
 
@@ -14,7 +16,7 @@ import (
 type application struct {
 	config config
 	// logger
-	// db driver
+	db *pgx.Conn
 }
 
 // mount the routes and middlewares
@@ -36,7 +38,7 @@ func (app *application) mount() http.Handler {
 		w.Write([]byte("all good"))
 	})
 
-	productService := products.NewService()
+	productService := products.NewService(repo.New(app.db))
 	productHandler := products.NewHandler(productService)
 	r.Get("/products", productHandler.ListProducts)
 

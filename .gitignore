@@ -1,0 +1,55 @@
+# Go build outputs
+bin/
+pkg/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Test and coverage
+*.test
+*.out
+coverage.out
+*.coverprofile
+
+# Vendor directory
+/vendor/
+
+# Go workspace
+go.work
+go.work.sum
+
+# Environment files (keep secrets out of the repo)
+.env
+.env.*
+
+# Logs and runtime files
+*.log
+logs/
+*.pid
+
+# IDEs and editors
+.vscode/
+.idea/
+*.iml
+*.sw?
+*.swp
+*~
+
+# macOS
+.DS_Store
+
+# Windows
+Thumbs.db
+desktop.ini
+
+# Docker
+docker-compose.override.yml
+docker-compose.*.yml
+
+# Misc
+# temporary files, backups, and system files
+.cache/
+npm-debug.log*
+
