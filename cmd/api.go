@@ -20,6 +20,15 @@ type application struct {
 	db *pgx.Conn
 }
 
+type config struct {
+	addr string // 12-factor pattern
+	db   dbConfig
+}
+
+type dbConfig struct {
+	dsn string
+}
+
 // mount the routes and middlewares
 func (app *application) mount() http.Handler {
 	r := chi.NewRouter()
@@ -64,13 +73,4 @@ func (app *application) run(h http.Handler) error {
 	log.Printf("server has started at addr %s", app.config.addr)
 
 	return srv.ListenAndServe()
-}
-
-type config struct {
-	addr string // 12-factor pattern
-	db   dbConfig
-}
-
-type dbConfig struct {
-	dsn string //
 }
