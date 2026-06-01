@@ -27,7 +27,8 @@ func NewService(r repo.Querier, db *pgx.Conn) Service {
 }
 
 func (s *svc) PlaceOrder(ctx context.Context, tempOrder createOrderParams) (repo.Order, error) {
-	// validate payloadd
+	// validate payload
+	// Ideally, this should be done at the validation layer with proper status code
 	if tempOrder.CustomerID == 0 {
 		return repo.Order{}, fmt.Errorf("customer ID is required")
 	}

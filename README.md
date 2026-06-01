@@ -1,44 +1,218 @@
 # ECOM API PROJECT
 
-## Methodologies Supported
-- Clean Layered Architecture (Uncle Bob)
-    1. Transport (http, grpc)
-    2. Service (business logic)
-    3. Repository (postgres)
-- 12-Factor Pattern
+A small e-commerce API used to practice Goose migrations, sqlc-generated queries, repository patterns, and manual dependency wiring in Go.
 
+## What this repo demonstrates
 
-## Links
-- [SQLC](https://docs.sqlc.dev/en/stable/tutorials/getting-started-postgresql.html)
+- Migrations with `goose` and well-formed up/down SQL scripts
+- Type-safe SQL via `sqlc` (write SQL + schema → `sqlc generate`)
+- Package-by-feature + ports/adapters hybrid layout
+- Manual dependency wiring (simple DI) in `cmd` entrypoints
+- Transactional order placement with `pgx` + sqlc
 
-## Commands Used
-goose command example - goose -s create create_products  sql                       
-command used to generate sqlc (Powershell) - docker run --rm -v "${PWD}:/src" -w /src sqlc/sqlc generate
+## Quick links
 
-## Local Postgres with Docker Compose
+- Entrypoints: [cmd/main.go](cmd/main.go) and [cmd/api.go](cmd/api.go)
+- Config helper: [internal/env/env.go](internal/env/env.go)
+- SQL (sqlc queries): [internal/adapters/postgresql/sqlc/queries.sql](internal/adapters/postgresql/sqlc/queries.sql)
+- Migrations: [internal/adapters/postgresql/migrations/00001_create_products.sql](internal/adapters/postgresql/migrations/00001_create_products.sql), [internal/adapters/postgresql/migrations/00002_create_orders.sql](internal/adapters/postgresql/migrations/00002_create_orders.sql)
+- Example feature: [internal/products/handlers.go](internal/products/handlers.go), [internal/products/service.go](internal/products/service.go)
+- Generated sqlc code: [internal/adapters/postgresql/sqlc](internal/adapters/postgresql/sqlc)
 
-This project includes a `docker-compose.yaml` that starts a Postgres database for local development. Credentials are loaded from a `.env` file in the project root.
+---
 
-- Default credentials (in `.env`):
+## Run (development)
 
-```
-POSTGRES_USER=postgres
-POSTGRES_PASSWORD=postgres
-POSTGRES_DB=ecom
-```
-
-- Start services:
+1. Start local Postgres via Docker Compose:
 
 ```bash
 docker compose up -d
 ```
 
-- Stop and remove:
+2. Ensure the DB is healthy (compose maps container port `5432` -> host `5433`).
 
-```bash
-docker compose down
+3. Apply migrations (example using `goose` — install `goose` first):
+
+Create a migration (example PowerShell):
+
+```powershell
+goose -s create create_orders sql
 ```
 
-- Postgres connection: host `127.0.0.1`, port `5433` (chose 5433 and not 5432 to prevent errors between container and installed postgres instances for machines), user `postgres`, database `ecom`.
+Apply migrations (example using env var `GOOSE_DBSTRING`):
 
-If you prefer not to keep credentials in `.env`, you can override them in your environment or integrate a secrets manager.
+```bash
+# POSIX / PowerShell (use the environment var or inline DSN)
+goose -dir internal/adapters/postgresql/migrations postgres "$GOOSE_DBSTRING" up
+```
+
+4. Generate sqlc code (two options):
+
+- Using Docker (POSIX):
+
+```bash
+docker run --rm -v "$(pwd):/src" -w /src sqlc/sqlc generate
+```
+
+- Using Docker (PowerShell):
+
+```powershell
+docker run --rm -v "${PWD}:/src" -w /src sqlc/sqlc generate
+```
+
+(Or run `sqlc generate` locally if you have `sqlc` installed.)
+
+5. Run the server from the module root:
+
+```bash
+go run ./cmd/*.go
+```
+
+**Note:** Running `go run main.go` from `cmd/` can fail because the build needs both files in `cmd` to be compiled together — using the wildcard from the module root is the reliable approach.
+
+
+Server default address: `:8080`. Endpoints:
+- `GET /health`
+- `GET /products`
+- `GET /products/{id}`
+- `POST /orders`
+
+---
+
+## Dependencies & Tooling
+
+- Go (module enabled)
+- Docker & Docker Compose (for local Postgres)
+- `pgx` (Postgres driver)
+- `sqlc` (type-safe SQL generation) — configured in `sqlc.yaml`
+- `goose` (migration management)
+- `chi` router + middleware
+
+**Commands summary**
+
+- Start DB: `docker compose up -d`
+- Create goose migration: `goose -s create create_name sql`
+- Apply migrations: `goose -dir internal/adapters/postgresql/migrations postgres "$GOOSE_DBSTRING" up`
+- Generate sqlc: `docker run --rm -v "$(pwd):/src" -w /src sqlc/sqlc generate`
+- Run server: `go run ./cmd/*.go`
+
+---
+
+## Initialization & wiring (high-level sequence)
+
+1. `cmd/main.go` builds a `config` struct (reads `GOOSE_DBSTRING` via `internal/env.GetString`) and configures logging.
+2. `pgx.Connect(ctx, dsn)` opens a DB connection.
+3. `application{config, db}` is constructed in `cmd/api.go`.
+4. `application.mount()` wires:
+    - router & middleware (chi)
+    - repositories/adapters (calls `repo.New(app.db)` where `repo` is sqlc `Queries`)
+    - services (e.g., `products.NewService`)
+    - handlers (e.g., `products.NewHandler`)
+    - route registration (e.g., `r.Get("/products", productHandler.ListProducts)`)
+5. `application.run()` starts the HTTP server.
+
+If you add a new handler, the wiring follows: request → router → handler → service → repo/sqlc → DB.
+
+---
+
+## Add a handler — step-by-step
+
+1. Schema changes? Add a goose migration in `internal/adapters/postgresql/migrations/`:
+    - Create file with `goose -s create <name> sql` or hand-edit a new `*.sql` with `-- +goose Up` / `-- +goose Down` markers.
+    - Apply with `goose ... up`.
+
+2. Add SQL for the use case to `internal/adapters/postgresql/sqlc/queries.sql`.
+    - Use `-- name: <FuncName> :one` or `:many` annotations (see existing queries).
+
+3. Run `sqlc generate` (see commands above). This creates/updates `internal/adapters/postgresql/sqlc` types and the `Querier` interface.
+
+4. Implement service logic:
+    - Add a method to the feature service interface (e.g., `internal/products/service.go`) that uses the `repo.Querier` methods generated by sqlc.
+
+5. Implement handler:
+    - Add a handler file in the feature package (e.g., `internal/products/`) similar to `handlers.go`. Use `json.Read`/`json.Write` helpers.
+
+6. Register route:
+    - In `application.mount()` in `cmd/api.go`, instantiate the service and handler and register the route.
+
+7. Test locally:
+
+```bash
+go run ./cmd/*.go
+# then curl or HTTP client to your endpoint
+curl http://localhost:8080/products
+```
+
+Notes:
+- For DB operations within a transaction, create a tx with `tx, _ := db.Begin(ctx)` and pass `repo.New(tx)` to use sqlc with the transaction (see `internal/orders/service.go` for an example).
+- `sqlc` generates `Queries` that accept a `DBTX` interface; use `repo.New(db)` for non-transactional calls, or `repo.New(tx)` for transactional work.
+
+---
+
+## Architecture classification
+
+This repo is a pragmatic hybrid:
+- Package-by-feature for delivery code (`internal/products`, `internal/orders`) — each feature owns handlers and services.
+- Ports/adapters hints: the `internal/adapters/postgresql/sqlc` package acts as an adapter implementing data access (sqlc-generated `Querier`).
+- Not a strict Clean Architecture layout, but it follows dependency inversion in practice: services depend on the `repo.Querier` interface rather than raw SQL strings.
+
+
+### Mermaid diagram (flow)
+
+```mermaid
+flowchart LR
+  subgraph CMD
+     Main["cmd/main.go"]
+     API["cmd/api.go (application)"]
+  end
+  Main --> API
+  API --> Router["chi router + middleware"]
+  Router --> HProducts["products.Handler"]
+  Router --> HOrders["orders.Handler"]
+  HProducts --> SProducts["products.Service"]
+  HOrders --> SOrders["orders.Service"]
+  SProducts --> Repo["sqlc Queries (repo)"]
+  SOrders --> Repo
+  Repo --> DB["Postgres (docker)"]
+  Main --> DB
+```
+
+### ASCII fallback
+
+```
+CMD(main) -> api(application) -> router -> handler -> service -> sqlc repo -> Postgres
+```
+
+---
+
+## What I learned (reflections)
+
+- The project is a concise sandbox for practicing:
+  - Goose migrations and sensible up/down SQL script structure.
+  - sqlc-driven workflows: write SQL + schema → run `sqlc generate` → use typed queries.
+  - Transactional patterns with `pgx` + sqlc via `repo.New(tx)` for safe order placement.
+  - Simple manual DI in `cmd` is readable and easy to test; Wire/Fx are overkill here.
+- The layout sits between package-by-feature and hexagonal/ports-and-adapters: small, pragmatic, and easy to extend.
+- Important operational details:
+  - Keep migrations in sync with `sqlc` schema (both live under `internal/adapters/postgresql`).
+  - Always run `sqlc generate` after changing `queries.sql` or `migrations` to keep generated code in sync.
+  - Use `go run ./cmd/*.go` from the module root so the build includes all `cmd` files.
+
+---
+
+## Troubleshooting & common issues
+
+- If `sqlc` generates unexpected types, verify `sqlc.yaml` paths and the `schema` directory contents.
+- If `go run main.go` errors with missing symbols, run `go run ./cmd/*.go` to compile both entry files.
+- If DB connection fails, confirm Docker Compose has started (`docker compose ps`) and that `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` in `.env` match the DSN.
+
+---
+
+## Links & references
+
+- sqlc: https://docs.sqlc.dev
+- goose: https://github.com/pressly/goose
+- pgx: https://github.com/jackc/pgx
+- chi router: https://github.com/go-chi/chi
+
+
